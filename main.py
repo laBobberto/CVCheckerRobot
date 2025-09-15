@@ -3,7 +3,7 @@ import numpy as np
 import time
 import argparse
 
-PATTERN_SIZES = [(7, 7), (9, 9)]
+PATTERN_SIZES = [(8, 8), (9, 9)]
 CELL_PX = 80
 ONLY_DARK_SQUARES = True
 
