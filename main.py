@@ -66,7 +66,6 @@ def detect_pieces_on_board(warped_gray, squares_w, squares_h, cell_px, debug_fra
                 cx_roi, cy_roi, r_roi = c[0], c[1], c[2]
                 cv.circle(debug_frame, (x0 + cx_roi, y0 + cy_roi), r_roi, (255, 0, 0), 2)
 
-
             cx_t, cy_t = cell_px / 2, cell_px / 2
             best = min(circles, key=lambda c: (c[0] - cx_t) ** 2 + (c[1] - cy_t) ** 2)
             cx, cy, r = int(best[0]), int(best[1]), int(best[2])
@@ -113,9 +112,9 @@ def draw_axes_on_frame(frame, H, cell_px=80):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--src", type=str, default="0", help="0 для камеры или путь к видео")
-    ap.add_argument("--cells", type=int, default=CELL_PX, help="Пикселей на клетку")
-    ap.add_argument("--all_squares", action="store_true", help="Искать шашки на всех клетках")
+    ap.add_argument("--src", type=str, default="0")
+    ap.add_argument("--cells", type=int, default=CELL_PX)
+    ap.add_argument("--all_squares", action="store_true")
     args = ap.parse_args()
 
     src = 1
@@ -123,10 +122,19 @@ def main():
     #     src = int(src)
     cap = cv.VideoCapture(src)
 
+    if not cap.isOpened():
+        print("Error: Could not open video source.")
+        return
+
+    cap.set(cv.CAP_PROP_AUTOFOCUS, 0)
+    focus_val = 50
+    cap.set(cv.CAP_PROP_FOCUS, focus_val)
+
     H = None
     squares_w = squares_h = None
     board_size = None
     last_print = 0
+    detection_active = False
 
     while True:
         ok, frame = cap.read()
@@ -142,37 +150,56 @@ def main():
                 H = homography_from_corners(corners, squares_w, squares_h, args.cells)
 
         if H is not None:
-            warped = warp_board(frame, H, board_size)
-            warped_gray = cv.cvtColor(warped, cv.COLOR_BGR2GRAY)
-            debug_frame = warped.copy()
+            if detection_active:
+                warped = warp_board(frame, H, board_size)
+                warped_gray = cv.cvtColor(warped, cv.COLOR_BGR2GRAY)
+                debug_frame = warped.copy()
 
-            board_matrix, centers_board, colors = detect_pieces_on_board(
-                warped_gray, squares_w, squares_h, args.cells,
-                debug_frame=debug_frame,
-                only_dark=not args.all_squares
-            )
+                board_matrix, centers_board, colors = detect_pieces_on_board(
+                    warped_gray, squares_w, squares_h, args.cells,
+                    debug_frame=debug_frame,
+                    only_dark=not args.all_squares
+                )
 
-            if centers_board is not None:
-                pts_img = project_to_original(centers_board, H)
-                for (x, y), col in zip(pts_img, colors):
-                    color = (255, 255, 255) if col == 'white' else (0, 0, 0)
-                    cv.circle(frame, (int(x), int(y)), 10, (0, 255, 255), 2)
-                    cv.circle(frame, (int(x), int(y)), 4, color, -1)
-            draw_axes_on_frame(frame, H, args.cells)
+                if centers_board is not None:
+                    pts_img = project_to_original(centers_board, H)
+                    for (x, y), col in zip(pts_img, colors):
+                        color = (255, 255, 255) if col == 'white' else (0, 0, 0)
+                        cv.circle(frame, (int(x), int(y)), 10, (0, 255, 255), 2)
+                        cv.circle(frame, (int(x), int(y)), 4, color, -1)
+                draw_axes_on_frame(frame, H, args.cells)
 
-            if time.time() - last_print > 0.5:
-                print("board_matrix (rectified px from top-left):")
-                for row in board_matrix:
-                    print(row)
-                print()
-                last_print = time.time()
+                if time.time() - last_print > 0.5:
+                    print("board_matrix (rectified px from top-left):")
+                    for row in board_matrix:
+                        print(row)
+                    print()
+                    last_print = time.time()
 
-            cv.imshow("Board (top-down)", warped)
-            cv.imshow("Algorithm Visualization", debug_frame)
+                cv.imshow("Board (top-down)", warped)
+                cv.imshow("Algorithm Visualization", debug_frame)
 
+        current_focus = cap.get(cv.CAP_PROP_FOCUS)
+
+        if not detection_active:
+            info_text = f"Focus: {int(current_focus)} | A/Z to change | Press SPACE to Start"
+        else:
+            info_text = f"Focus: {int(current_focus)} | Detection Active"
+
+        cv.putText(frame, info_text, (10, 30), cv.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
         cv.imshow("Original (annotated)", frame)
-        if cv.waitKey(1) & 0xFF == ord('q'):
+
+        key = cv.waitKey(1) & 0xFF
+        if key == ord('q'):
             break
+        elif key == ord('a'):
+            focus_val = max(0, focus_val - 5)
+            cap.set(cv.CAP_PROP_FOCUS, focus_val)
+        elif key == ord('z'):
+            focus_val = min(255, focus_val + 5)
+            cap.set(cv.CAP_PROP_FOCUS, focus_val)
+        elif key == ord(' '):
+            detection_active = True
 
     cap.release()
     cv.destroyAllWindows()
